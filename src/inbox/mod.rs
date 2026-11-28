@@ -220,20 +220,29 @@ impl Fixture {
         rows
     }
 }
-/// Plain keys from bytes typed before the event reader started: printable ASCII, enter, esc.
+/// The keys `App::key` handles, from bytes typed before the event reader started: printable
+/// ASCII, enter, esc, the up and down arrows and ctrl+n/ctrl+p.
 pub fn early_keys(bytes: &[u8]) -> Vec<KeyEvent> {
-    bytes
-        .iter()
-        .filter_map(|&b| {
-            let code = match b {
-                b'\r' | b'\n' => KeyCode::Enter,
-                0x1b => KeyCode::Esc,
-                0x20..=0x7e => KeyCode::Char(b as char),
-                _ => return None,
-            };
-            Some(KeyEvent::new(code, KeyModifiers::NONE))
-        })
-        .collect()
+    let mut keys = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let (code, modifiers, len) = match (bytes[i], bytes.get(i + 1), bytes.get(i + 2)) {
+            (0x1b, Some(b'[' | b'O'), Some(b'A')) => (KeyCode::Up, KeyModifiers::NONE, 3),
+            (0x1b, Some(b'[' | b'O'), Some(b'B')) => (KeyCode::Down, KeyModifiers::NONE, 3),
+            (0x1b, _, _) => (KeyCode::Esc, KeyModifiers::NONE, 1),
+            (b'\r' | b'\n', _, _) => (KeyCode::Enter, KeyModifiers::NONE, 1),
+            (0x0e, _, _) => (KeyCode::Char('n'), KeyModifiers::CONTROL, 1),
+            (0x10, _, _) => (KeyCode::Char('p'), KeyModifiers::CONTROL, 1),
+            (b @ 0x20..=0x7e, _, _) => (KeyCode::Char(b as char), KeyModifiers::NONE, 1),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        keys.push(KeyEvent::new(code, modifiers));
+        i += len;
+    }
+    keys
 }
 fn number(c: char) -> Option<usize> {
     c.to_digit(10)
@@ -446,7 +455,10 @@ impl App {
             return;
         }
         if self.fixture.is_some() {
-            self.note = format!("fixture: {operation} not sent");
+            self.note = match &option {
+                Some(option) => format!("fixture: {operation} {} {option} not sent", row.key()),
+                None => format!("fixture: {operation} not sent"),
+            };
             return;
         }
         self.busy = true;
@@ -847,7 +859,7 @@ mod tests {
         let (tx, _rx) = channel();
         let (refresh, _r) = channel();
         app.key(key, &tx, &refresh);
-        assert_eq!(app.note, "fixture: answer not sent");
+        assert_eq!(app.note, "fixture: answer message:7 Option 10 not sent");
         assert!(matches!(app.mode, Mode::Normal));
     }
 
@@ -866,5 +878,21 @@ mod tests {
         );
         // A terminal that answers nothing leaves every typed byte.
         assert_eq!(theme::typed(b"q"), b"q");
+        // Arrows and ctrl+n/p are input, not answers; a bare esc still quits.
+        let input = b"\x1b[B\x1b]4;7;rgb:c5c5/c8c8/c6c6\x07\x0e\x10\x1bOA\x1b[?997;1n\x1b";
+        let keys: Vec<(KeyCode, KeyModifiers)> = early_keys(&theme::typed(input))
+            .iter()
+            .map(|k| (k.code, k.modifiers))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                (KeyCode::Down, KeyModifiers::NONE),
+                (KeyCode::Char('n'), KeyModifiers::CONTROL),
+                (KeyCode::Char('p'), KeyModifiers::CONTROL),
+                (KeyCode::Up, KeyModifiers::NONE),
+                (KeyCode::Esc, KeyModifiers::NONE),
+            ]
+        );
     }
 }

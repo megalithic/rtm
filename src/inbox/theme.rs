@@ -65,8 +65,9 @@ impl Theme {
 /// The palette entries a terminal reported, and whether it said it is dark.
 pub type Reported = (Vec<(u8, (u8, u8, u8))>, Option<bool>);
 
-/// What a person typed while the query waited: `bytes` without the terminal's answers
-/// (OSC strings, CSI sequences), so those keys still count.
+/// What a person typed while the query waited: `bytes` without the terminal's answers, so
+/// those keys still count. The answers are OSC strings and `ESC[?…` reports (device
+/// attributes, the colour scheme); other sequences, such as arrow keys, stay.
 pub fn typed(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -83,8 +84,8 @@ pub fn typed(bytes: &[u8]) -> Vec<u8> {
                 }
                 i += if bytes.get(i) == Some(&0x07) { 1 } else { 2 };
             }
-            // CSI: up to its final byte.
-            (0x1b, Some(b'[')) => {
+            // A private report, `ESC[?…`: up to its final byte.
+            (0x1b, Some(b'[')) if bytes.get(i + 2) == Some(&b'?') => {
                 i += 2;
                 while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
                     i += 1;
