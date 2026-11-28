@@ -238,7 +238,8 @@ pub fn early_keys(bytes: &[u8]) -> Vec<KeyEvent> {
                 i = end;
                 continue;
             }
-            (0x1b, Some(b'O'), Some(_)) => {
+            // `ESC O x`, or a cut-off `ESC O`: a key the inbox ignores.
+            (0x1b, Some(b'O'), _) => {
                 i += 3;
                 continue;
             }
@@ -910,5 +911,6 @@ mod tests {
         // Right, left and F5 typed early once read as esc and quit.
         assert!(early_keys(&theme::typed(b"\x1b[C\x1b[D\x1bOC\x1b[15~")).is_empty());
         assert!(early_keys(b"\x1b[").is_empty());
+        assert!(early_keys(b"\x1bO").is_empty());
     }
 }
