@@ -229,6 +229,19 @@ pub fn early_keys(bytes: &[u8]) -> Vec<KeyEvent> {
         let (code, modifiers, len) = match (bytes[i], bytes.get(i + 1), bytes.get(i + 2)) {
             (0x1b, Some(b'[' | b'O'), Some(b'A')) => (KeyCode::Up, KeyModifiers::NONE, 3),
             (0x1b, Some(b'[' | b'O'), Some(b'B')) => (KeyCode::Down, KeyModifiers::NONE, 3),
+            // Any other sequence (right, left, F-keys…) is a key the inbox ignores, never esc.
+            (0x1b, Some(b'['), _) => {
+                let end = bytes[i + 2..]
+                    .iter()
+                    .position(|b| (0x40..=0x7e).contains(b))
+                    .map_or(bytes.len(), |p| i + 3 + p);
+                i = end;
+                continue;
+            }
+            (0x1b, Some(b'O'), Some(_)) => {
+                i += 3;
+                continue;
+            }
             (0x1b, _, _) => (KeyCode::Esc, KeyModifiers::NONE, 1),
             (b'\r' | b'\n', _, _) => (KeyCode::Enter, KeyModifiers::NONE, 1),
             (0x0e, _, _) => (KeyCode::Char('n'), KeyModifiers::CONTROL, 1),
@@ -894,5 +907,8 @@ mod tests {
                 (KeyCode::Esc, KeyModifiers::NONE),
             ]
         );
+        // Right, left and F5 typed early once read as esc and quit.
+        assert!(early_keys(&theme::typed(b"\x1b[C\x1b[D\x1bOC\x1b[15~")).is_empty());
+        assert!(early_keys(b"\x1b[").is_empty());
     }
 }
