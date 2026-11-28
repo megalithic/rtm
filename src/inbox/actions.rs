@@ -1,8 +1,8 @@
 use super::data::Row;
 use crate::{
-    automations::private_hub,
+    automations::{self, Automation, private_hub},
     needs,
-    pick::actions::{Io, rex_bin},
+    pick::actions::{Io, focus_or_open, rex_bin},
     ultimate,
 };
 use anyhow::{Context, Result, bail};
@@ -51,6 +51,32 @@ pub fn request(row: &Row, operation: &str, option: Option<&str>) -> Result<(Stri
         _ => bail!("not available for this row"),
     };
     Ok((action.into(), args))
+}
+/// The guarded writer an automation button goes through: `automations::act` in the app, a fake
+/// in tests.
+pub type Act<'a> = &'a dyn Fn(&Path, &str, &str, &str, &str) -> Result<Automation>;
+
+/// Run, pause or resume the row's pinned automation, by id and the name it showed.
+pub fn automation(act: Act, home: &Path, row: &Row, operation: &str) -> Result<Automation> {
+    let a = row.automation.as_ref().context("not an automation")?;
+    if !automations::OPERATIONS.contains(&operation) {
+        bail!("unknown operation {operation}");
+    }
+    act(home, &row.url, &a.id, &a.name, operation)
+}
+/// Every open tab of the hub shows its Automations panel; then one is raised, or the hub opens.
+pub fn jump_automations(io: &dyn Io, url: &str) -> Result<()> {
+    let body = json!({"set": {"shell.surface": "agent", "shell.panel": "automations", "shell.panelOpen": true}})
+        .to_string();
+    let headers = [("Origin", url), ("Content-Type", "application/json")];
+    if io
+        .http("POST", &format!("{url}/api/ui"), &headers, Some(&body))
+        .is_err()
+    {
+        io.run("open", &[url], None)?;
+        return Ok(());
+    }
+    focus_or_open(io, url, url)
 }
 pub fn write(home: &Path, row: &Row, operation: &str, option: Option<&str>) -> Result<()> {
     guard(home, &row.url)?;

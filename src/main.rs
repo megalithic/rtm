@@ -4,7 +4,7 @@ use rtm::{automations, model::Row, needs, pick, seen, snapshot, ultimate};
 const USAGE: &str = "rtm pick [<client_id> [<block_id>]] [--bench-first-frame]
 rtm kill <session_id> [<client_id>]
 rtm snapshot [--json] [--wait] [--timing]
-rtm inbox [--keys \"…\"]
+rtm inbox [--panel] [--keys \"…\"]
 rtm needs [--json]
 rtm automation <hub url> <id> <name> pause|resume|run [--json]
 rtm seen <rex session id>";
@@ -64,17 +64,29 @@ fn run() -> Result<()> {
             }
         }
         Some("inbox") => {
-            let keys = match &args[1..] {
-                [] => Vec::new(),
-                [flag, keys] if flag == "--keys" => keys
-                    .split_whitespace()
-                    .map(|name| {
-                        pick::parse_key(name).with_context(|| format!("unknown key {name}"))
-                    })
-                    .collect::<Result<Vec<_>>>()?,
-                _ => bail!("usage: rtm inbox [--keys …]"),
-            };
-            rtm::inbox::run(keys)?;
+            let mut keys = Vec::new();
+            let mut panel = false;
+            let mut rest = args[1..].iter();
+            while let Some(arg) = rest.next() {
+                match arg.as_str() {
+                    "--panel" => panel = true,
+                    "--keys" => {
+                        for name in rest
+                            .next()
+                            .map(String::as_str)
+                            .unwrap_or_default()
+                            .split_whitespace()
+                        {
+                            keys.push(
+                                pick::parse_key(name)
+                                    .with_context(|| format!("unknown key {name}"))?,
+                            );
+                        }
+                    }
+                    _ => bail!("usage: rtm inbox [--panel] [--keys …]"),
+                }
+            }
+            rtm::inbox::run(rtm::inbox::Options { keys, panel })?;
         }
         Some("needs") => {
             if args[1..].iter().any(|arg| arg != "--json") {

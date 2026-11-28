@@ -1,0 +1,87 @@
+{
+  "host": "workbookpro",
+  "seen": ["http://127.0.0.1:4749#conversation:30"],
+  "last": {
+    "20": "The migration is written and passes on a copy of last night's data. It adds the invoices.currency column and backfills 41,208 rows in batches of 500. Next: allow `migrate up` against staging.",
+    "10": "The new checkout is built behind a flag and all 212 tests pass. Two layouts are ready to compare: a single page, and two steps with a review screen. Next: pick the layout you want.",
+    "30": "The flaky test was a race between the webhook stub and the retry timer. The fix pins the clock in that suite, and 50 runs in a row now pass. Next: review pull request 482, which has green checks.",
+    "40": "Token bucket per API key, refilled every second; the middleware is in and I'm writing its tests now.",
+    "50": "Dark tokens for forms are in; the visual tests run against both themes.",
+    "60": "Three versions of the welcome email are drafted, short, warm and plain. Choose one so I can wire it into the signup flow.",
+    "70": "The incremental index is about 4× faster on the sample, but it misses deletes. Decide whether to keep the prototype or go back to the nightly job.",
+    "80": "Ramping to 2,000 simulated users; p95 is 180 ms so far."
+  },
+  "hubs": [
+    {
+      "host": "workbookpro",
+      "project": "juniper",
+      "url": "http://127.0.0.1:4749",
+      "board": {
+        "messages": [
+          {"id": 901, "from": 21, "to": "user", "reply": true, "state": "delivered", "at": 2,
+           "text": "**Allow `migrate up` against the staging database?**",
+           "questions": [{"text": "Allow `migrate up` against the staging database?", "kind": "confirm"}]},
+          {"id": 902, "from": 10, "to": "user", "reply": true, "state": "delivered", "at": 4,
+           "text": "**Two layouts are ready.**",
+           "questions": [{"text": "Pick the layout you want and I will remove the other.", "kind": "choice",
+             "options": [{"label": "Single page"}, {"label": "Two steps"}]}]},
+          {"id": 903, "from": 10, "to": "user", "reply": true, "state": "delivered", "at": 30,
+           "text": "**Keep the old checkout behind the flag for a week?**",
+           "questions": [{"text": "Keep the old checkout behind the flag for a week?", "kind": "confirm"}]},
+          {"id": 904, "from": 60, "to": "user", "reply": true, "state": "delivered", "at": 8640,
+           "text": "**Choose a version so I can wire it into the signup flow.**",
+           "questions": [{"text": "Choose a version so I can wire it into the signup flow.", "kind": "choice",
+             "options": [{"label": "Short"}, {"label": "Warm"}, {"label": "Plain"}]}]},
+          {"id": 905, "from": 70, "to": "user", "reply": true, "state": "delivered", "at": 4320,
+           "text": "**Decide whether to keep the prototype or go back to the nightly job.**",
+           "questions": [{"text": "Decide whether to keep the prototype or go back to the nightly job.", "kind": "text"}]},
+          {"id": 906, "from": 20, "to": "user", "reply": false, "state": "delivered", "at": 1, "text": "FYI only"}
+        ]
+      },
+      "items": {
+        "items": [
+          {"id": 31, "kind": "action", "conversation": "30", "at": 45,
+           "title": "Review pull request 482, which has green checks.",
+           "text": "The flaky test was a race between the webhook stub and the retry timer."}
+        ]
+      },
+      "conversations": [
+        {"id": 1, "busy": false},
+        {"id": 10, "title": "Checkout redesign", "label": "coordinator", "busy": false, "inputAt": 60},
+        {"id": 20, "title": "Staging database migration", "label": "coordinator", "busy": false, "inputAt": 50},
+        {"id": 21, "title": "migration worker", "label": "worker", "busy": false, "owner": {"conversationId": 20, "taskId": 22}},
+        {"id": 30, "title": "Flaky payment tests", "label": "coordinator", "busy": false, "inputAt": 90},
+        {"id": 40, "title": "API rate limiter", "label": "coordinator", "busy": true, "inputAt": 12},
+        {"id": 50, "title": "Dark mode for settings", "label": "coordinator", "busy": false, "inputAt": 20},
+        {"id": 51, "title": "visual tests", "label": "worker", "busy": true, "inputAt": 3, "owner": {"conversationId": 50, "taskId": 52}},
+        {"id": 60, "title": "Onboarding email copy", "label": "coordinator", "busy": false, "inputAt": 8700},
+        {"id": 70, "title": "Search indexing spike", "label": "coordinator", "busy": false, "inputAt": 4400}
+      ],
+      "automations": [
+        {"id": "A3", "name": "Nightly backup check", "pinned": true, "enabled": true,
+         "schedule": {"kind": "cron"}, "lastFireAt": 25,
+         "runs": [{"status": "failed", "answer": "Backup volume not mounted: /Volumes/Backup is missing."}]},
+        {"id": "A4", "name": "Watch CI on main", "pinned": true, "enabled": true,
+         "event": {"name": "ci.finished"}, "lastFireAt": 50, "runs": [{"status": "done"}]},
+        {"id": "A5", "name": "Morning digest", "pinned": true, "enabled": true,
+         "schedule": {"kind": "cron"}, "nextAt": -720, "lastFireAt": 720},
+        {"id": "A6", "name": "Weekly dependency bump", "pinned": true, "enabled": false,
+         "schedule": {"kind": "cron"}, "lastFireAt": 10080},
+        {"id": "A7", "name": "Unpinned helper", "pinned": false, "enabled": true,
+         "schedule": {"kind": "cron"}, "runs": [{"status": "failed"}]}
+      ]
+    },
+    {
+      "host": "megabookpro",
+      "project": "juniper",
+      "url": "https://megabookpro.tail0000.ts.net:4749",
+      "conversations": [
+        {"id": 80, "title": "Nightly load test", "label": "coordinator", "busy": true, "inputAt": 40}
+      ],
+      "automations": [
+        {"id": "A1", "name": "Ramp load test", "pinned": true, "enabled": true,
+         "schedule": {"kind": "cron"}, "lastFireAt": 40, "runs": [{"status": "running"}]}
+      ]
+    }
+  ]
+}

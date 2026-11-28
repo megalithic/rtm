@@ -1,11 +1,13 @@
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use rtm::{
+    automations::{self, Automation},
     inbox::{
-        actions,
+        Action, App, Fixture, Hit, actions,
         data::{self, Row, Section},
         resume,
     },
     pick::actions::Io,
-    ultimate::Conversation,
 };
 use serde_json::json;
 use std::{
@@ -23,74 +25,259 @@ fn row() -> Row {
         "http://127.0.0.1:9999",
         vec![question("choice")],
         vec![],
+        vec![],
         None,
         100,
     )
     .remove(0)
 }
+const NOW: u64 = 1_000_000_000_000;
+fn fixture() -> Fixture {
+    serde_json::from_str(include_str!("fixtures/inbox.json")).unwrap()
+}
+fn find<'a>(rows: &'a [Row], title: &str) -> &'a Row {
+    rows.iter()
+        .find(|r| r.title == title)
+        .unwrap_or_else(|| panic!("no row {title}"))
+}
+// One row per agent: a subagent's question folds into its coordinator, several entries into one
+// row with the newest question as its line, and a busy subagent counts on its owner's row.
 #[test]
-fn sectioning_and_machine_order_and_errors() {
-    let now = 86_400_100;
-    let mut entries = vec![question("choice"), question("confirm")];
-    entries[1].base.at = 101;
-    let mut rows = data::project(
-        "remote",
-        "z",
-        "https://a.ts.net",
-        entries,
-        vec![
-            Conversation {
-                id: 2,
-                busy: true,
-                label: Some("Busy".into()),
-                ..Default::default()
-            },
-            Conversation {
-                id: 3,
-                ..Default::default()
-            },
-        ],
-        None,
-        now,
+fn entries_fold_into_one_row_per_agent() {
+    let rows = fixture().rows(NOW);
+    let ids: Vec<_> = rows.iter().map(Row::id).collect();
+    let mut unique = ids.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(ids.len(), unique.len(), "one row per agent");
+    let staging = find(&rows, "Staging database migration");
+    assert_eq!(staging.conversation, Some(20));
+    assert_eq!(staging.entry.as_ref().unwrap().base.key, "message:901");
+    let checkout = find(&rows, "Checkout redesign");
+    assert_eq!(checkout.more, 1);
+    assert_eq!(checkout.entry.as_ref().unwrap().base.key, "message:902");
+    assert_eq!(
+        checkout.line,
+        "Pick the layout you want and I will remove the other."
     );
-    rows.extend(data::project(
-        "local",
-        "a",
-        "url",
-        vec![question("choice")],
+    let dark = find(&rows, "Dark mode for settings");
+    assert_eq!((dark.section, dark.subagents), (Section::Working, 1));
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.title == "visual tests" || r.title == "migration worker")
+    );
+    // An item names its agent by `conversation`; a message without a reply never shows.
+    assert_eq!(
+        find(&rows, "Flaky payment tests")
+            .entry
+            .as_ref()
+            .unwrap()
+            .base
+            .key,
+        "inbox-items:31"
+    );
+    assert!(!rows.iter().any(|r| r.key() == "message:906"));
+}
+#[test]
+fn header_counts_and_sections() {
+    let rows = fixture().rows(NOW);
+    let section = |t| find(&rows, t).section;
+    assert_eq!(section("Staging database migration"), Section::Waiting);
+    assert_eq!(section("Flaky payment tests"), Section::Waiting);
+    assert_eq!(section("API rate limiter"), Section::Working);
+    assert_eq!(section("Onboarding email copy"), Section::Quiet);
+    assert_eq!(section("Search indexing spike"), Section::Quiet);
+    assert_eq!(section("Nightly load test"), Section::Working);
+    // waiting: 3 agents and the failed automation; working: 3 agents and one running
+    // automation; quiet: 2 agents and the paused automation. Watching ones count as neither.
+    assert_eq!(data::counts(&rows), (4, 4, 3));
+    // Waiting first from every machine, then this machine's sections, then the others'.
+    let order: Vec<_> = rows.iter().map(|r| (r.host.as_str(), r.section)).collect();
+    let mut sorted = order.clone();
+    sorted.sort_by_key(|(h, s)| (*s != Section::Waiting, *h != "workbookpro", *s));
+    assert_eq!(order, sorted);
+    assert_eq!(rows[0].title, "Staging database migration");
+    assert_eq!(rows.last().unwrap().host, "megabookpro");
+    // An unreachable hub is one row of its own, counted nowhere.
+    let offline = data::project(
+        "m",
+        "p",
+        "u",
         vec![],
-        Some("offline".into()),
-        now,
-    ));
-    data::sort(&mut rows, "local");
+        vec![],
+        vec![],
+        Some("timed out".into()),
+        NOW,
+    );
+    assert_eq!(offline.len(), 1);
+    assert!(offline[0].error && offline[0].section == Section::Offline);
+    assert_eq!(data::counts(&offline), (0, 0, 0));
+}
+#[test]
+fn pinned_automations_by_state_and_unpinned_never() {
+    let rows = fixture().rows(NOW);
+    let automation = |t| find(&rows, t);
+    assert!(!rows.iter().any(|r| r.title == "Unpinned helper"));
+    for (title, section) in [
+        ("Nightly backup check", Section::Waiting),
+        ("Ramp load test", Section::Working),
+        ("Watch CI on main", Section::Automations),
+        ("Morning digest", Section::Automations),
+        ("Weekly dependency bump", Section::Quiet),
+    ] {
+        assert_eq!(automation(title).section, section, "{title}");
+    }
     assert_eq!(
-        rows.iter()
-            .filter(|r| r.section == Section::Waiting && !r.error)
-            .count(),
-        1
+        automation("Nightly backup check").line,
+        "failed · Backup volume not mounted: /Volumes/Backup is missing."
     );
     assert_eq!(
-        rows.iter().filter(|r| r.section == Section::Quiet).count(),
-        2
+        automation("Morning digest").line,
+        "scheduled · next in 12 h"
     );
     assert_eq!(
-        rows.iter()
-            .filter(|r| r.section == Section::Working)
-            .count(),
-        1
+        automation("Weekly dependency bump").line,
+        "paused · last ran 7 days ago"
     );
-    assert_eq!(rows[0].host, "local");
-    assert!(rows[0].error && rows[0].title.contains("offline"));
-    assert_eq!(rows[2].title, "Busy");
-    assert_eq!(rows[3].host, "local");
-    assert_eq!(rows[4].host, "remote");
-    let mut other = rows[3].clone();
-    other.project = "z-project".into();
-    rows.push(other);
-    data::sort(&mut rows, "local");
-    assert_eq!(rows[3].project, "a");
-    assert_eq!(rows[4].project, "z-project");
-    assert_eq!(rows[5].host, "remote");
+    for (state, section) in [
+        ("failed", Section::Waiting),
+        ("investigating", Section::Working),
+        ("writing", Section::Working),
+        ("working", Section::Working),
+        ("watching", Section::Automations),
+        ("scheduled", Section::Automations),
+        ("armed", Section::Automations),
+        ("waiting", Section::Automations),
+        ("paused", Section::Quiet),
+        ("done", Section::Quiet),
+    ] {
+        assert_eq!(data::automation_section(state), section, "{state}");
+    }
+}
+/// The fixture's app drawn at `width`×`height`, with `selected` highlighted.
+fn drawn(width: u16, height: u16, title: &str) -> App {
+    let rows = fixture().rows(NOW);
+    let selected = rows.iter().position(|r| r.title == title).unwrap();
+    let mut app = App::default();
+    app.rows = rows;
+    app.selected = selected;
+    let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
+    app.hits = app.render(&mut buf);
+    app
+}
+fn button(app: &App, action: Action) -> (u16, u16) {
+    let (r, _) = app
+        .hits
+        .iter()
+        .find(|(_, h)| *h == Hit::Button(action))
+        .unwrap_or_else(|| panic!("no {action:?} button"));
+    (r.x + r.width / 2, r.y)
+}
+#[test]
+fn buttons_hit_the_right_action() {
+    for (width, height) in [(110, 42), (50, 46)] {
+        let mut app = drawn(width, height, "Checkout redesign");
+        for (action, key) in [
+            (Action::Go, 'e'),
+            (Action::Answer, 'a'),
+            (Action::Dismiss, 'x'),
+            (Action::Split, 'o'),
+        ] {
+            let (x, y) = button(&app, action);
+            let hit = app.hit(x, y).unwrap();
+            assert_eq!(hit, Hit::Button(action));
+            assert_eq!(
+                app.tap(hit).unwrap().code,
+                crossterm::event::KeyCode::Char(key)
+            );
+        }
+        assert!(
+            app.hits
+                .iter()
+                .all(|(_, h)| *h != Hit::Button(Action::Done))
+        );
+        // A row's two lines are one target.
+        let (rect, _) = *app.hits.iter().find(|(_, h)| *h == Hit::Row(0)).unwrap();
+        assert_eq!(rect.height, 2);
+        assert_eq!(app.hit(rect.x + 4, rect.y + 1), Some(Hit::Row(0)));
+        app.tap(Hit::Row(0));
+        assert_eq!(app.selected, 0);
+        // An item has Done, not Dismiss.
+        let app = drawn(width, height, "Flaky payment tests");
+        let _ = button(&app, Action::Done);
+        assert!(
+            app.hits
+                .iter()
+                .all(|(_, h)| *h != Hit::Button(Action::Dismiss))
+        );
+        // An enabled automation offers Run and Pause; a paused one Run and Resume.
+        let app = drawn(width, height, "Morning digest");
+        for action in [Action::Go, Action::Run, Action::Pause] {
+            assert_eq!(
+                app.hit(button(&app, action).0, button(&app, action).1),
+                Some(Hit::Button(action))
+            );
+        }
+        let app = drawn(width, height, "Weekly dependency bump");
+        let _ = button(&app, Action::Resume);
+        assert!(
+            app.hits
+                .iter()
+                .all(|(_, h)| *h != Hit::Button(Action::Pause))
+        );
+    }
+}
+#[test]
+fn automation_buttons_go_through_act_with_id_name_and_operation() {
+    let rows = fixture().rows(NOW);
+    let calls = RefCell::new(vec![]);
+    let fake = |_: &std::path::Path, url: &str, id: &str, name: &str, op: &str| {
+        calls
+            .borrow_mut()
+            .push([url, id, name, op].map(str::to_owned));
+        Ok(Automation {
+            id: id.into(),
+            name: name.into(),
+            pinned: true,
+            enabled: true,
+            kind: "schedule",
+            state: "scheduled",
+            last_fire_at: None,
+            next_at: None,
+            error: None,
+        })
+    };
+    let home = std::path::Path::new("/nonexistent");
+    let digest = find(&rows, "Morning digest");
+    let bump = find(&rows, "Weekly dependency bump");
+    for (row, action) in [
+        (digest, Action::Run),
+        (digest, Action::Pause),
+        (bump, Action::Resume),
+    ] {
+        actions::automation(&fake, home, row, action.operation().unwrap()).unwrap();
+    }
+    assert_eq!(
+        *calls.borrow(),
+        [
+            ["http://127.0.0.1:4749", "A5", "Morning digest", "run"],
+            ["http://127.0.0.1:4749", "A5", "Morning digest", "pause"],
+            [
+                "http://127.0.0.1:4749",
+                "A6",
+                "Weekly dependency bump",
+                "resume"
+            ],
+        ]
+        .map(|c| c.map(str::to_owned))
+    );
+    // Only automation rows, only its three operations.
+    assert!(actions::automation(&fake, home, find(&rows, "Checkout redesign"), "run").is_err());
+    assert!(actions::automation(&fake, home, digest, "delete").is_err());
+    assert_eq!(calls.borrow().len(), 3);
+    // The real writer refuses a hub it does not know, before any request.
+    assert!(actions::automation(&automations::act, home, digest, "run").is_err());
 }
 #[test]
 fn answer_eligibility_and_payload() {

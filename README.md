@@ -19,29 +19,48 @@ the Ultimate instance's tabs to the conversation and raise its Helium tab over C
 
 ## Inbox
 
-`rtm inbox` is a full-tab, terminal-palette inbox across this Mac's Ultimate instances and
-all configured remote hubs. Waiting on you contains open entries under 24 hours old;
-Quiet contains older entries; Working lists busy conversations. Machines (this Mac first)
-and projects group each section. Unreachable hubs show errors, never an empty success.
-It loads in the background every 10 seconds. Rows and footer buttons accept taps, including
-answer options and dismissal confirmation. `--keys "j enter"` injects keys for demos.
+`rtm inbox` shows which agents need you across this Mac's Ultimate instances and every
+configured remote hub, and the one thing each needs. Each row is one agent: an Ultimate
+conversation with its subagents' questions and Inbox items folded in (`+2 more`), its title in
+bold over its most important open question or item, with its age and number on the right.
+A hub's pinned automations are rows too.
 
-| Key | Does |
-| --- | --- |
-| ↑/↓, j/k, ctrl+n/p | select a row |
-| enter | go to the question, item or conversation in Ultimate |
-| d | mark an Inbox item done (not a question) |
-| a | answer a single open choice/confirm question; 1–9 or tap an option |
-| x | dismiss a question after y/n confirmation |
-| o | open a viewer in a right split beside `$REX_BLOCK`, replacing the prior viewer |
-| r | refresh |
-| q / esc | quit (esc cancels an open answer/confirmation first) |
+- **Waiting on you**: agents with an entry under a day old (● new since you last went to it,
+  ○ seen), and failed pinned automations (red), from every machine.
+- **Working**: busy agents (the turning arc, with busy subagents counted) and running,
+  investigating or writing automations.
+- **Automations**: pinned ones watching, scheduled, armed or waiting, dimmed.
+- **Quiet for over a day**: older entries, and paused or finished pinned automations.
 
+This machine's sections come first, then `<host> · <section>` for each other machine; an
+unreachable hub is one row with its error. The header counts waiting, working and quiet. The
+card at the bottom shows the highlighted agent's last message (fetched in the background) and
+its buttons; every row and button takes a tap. Colours come from the terminal's palette; the
+raised row and, with `--panel`, the page behind everything (for a Rex floating layer) are
+blended from palette 0, 7 and 15 as the terminal reports them (OSC 4, CSI ?996n).
+It reloads every 10 seconds. `--keys "j enter"` presses keys for demos;
+`RTM_INBOX_FIXTURE=tests/fixtures/inbox.json` shows recorded hubs and never writes.
+
+| Key | Button | Does |
+| --- | --- | --- |
+| ↑/↓, j/k, ctrl+n/p, 1–9 | | select a row (a number goes to that row) |
+| enter | Go to it | the question or item in the hub's Inbox, the conversation, or the hub's Automations panel |
+| a | Answer | answer a single open choice/confirm question: tap an option or press 1–9 |
+| x | Dismiss | dismiss a question, after a confirmation |
+| d | Done | mark an Inbox item done (not a question) |
+| o | Split | open a viewer in a right split beside `$REX_BLOCK`, replacing the prior viewer |
+| u | Run | run the pinned automation now |
+| p | Pause / Resume | pause or resume the pinned automation |
+| r | | refresh |
+| q / esc | | quit (esc cancels an open answer or confirmation first) |
+
+An answer or dismissal stays bound to the row it opened on; moving the selection cancels it.
 Splits use terminal-browser for links and hub pages, kitten for images, glow for Markdown,
 delta for patches, and bat for other text. Directories have no viewer. Paths are passed as
-arguments, not interpolated into shell code. Done/answer/dismiss only write to known private
-hubs. With `OSC7577_TOKEN`, startup reports `rtm inbox` to Rex's Program Resume Protocol;
-spawned programs do not inherit the token.
+arguments, not interpolated into shell code. Done, answer, dismiss, run, pause and resume
+only write to known private hubs; automation changes also name the automation and are
+refused when it was renamed. With `OSC7577_TOKEN`, startup reports `rtm inbox` to Rex's
+Program Resume Protocol; spawned programs do not inherit the token.
 
 ## Data layer
 
