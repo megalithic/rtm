@@ -1,6 +1,11 @@
 {
   "host": "workbookpro",
   "seen": ["http://127.0.0.1:4749#conversation:30"],
+  "working": {
+    "40": "Writing the token bucket",
+    "50": "Running visual tests",
+    "80": "Ramping to 2,000 simulated users"
+  },
   "last": {
     "20": "The migration is written and passes on a copy of last night's data. It adds the invoices.currency column and backfills 41,208 rows in batches of 500. Next: allow `migrate up` against staging.",
     "10": "The new checkout is built behind a flag and all 212 tests pass. Two layouts are ready to compare: a single page, and two steps with a review screen. Next: pick the layout you want.",

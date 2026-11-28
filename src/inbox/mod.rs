@@ -91,7 +91,8 @@ impl Drop for Screen {
 }
 pub enum Message {
     Input(Event),
-    Loaded(Result<Vec<Row>, String>),
+    Loaded(u64, Result<Vec<Row>, String>),
+    Activity(u64, String, String),
     Acted(Result<(), String>, Option<Box<Row>>),
     Split(Result<Option<String>, String>),
     /// The highlighted agent's last message: the row's `id()` and the text.
@@ -116,6 +117,7 @@ pub struct App {
     details: BTreeMap<String, Option<String>>,
     fixture: Option<Fixture>,
     frame: usize,
+    generation: u64,
 }
 impl Default for App {
     fn default() -> Self {
@@ -135,6 +137,7 @@ impl Default for App {
             details: BTreeMap::new(),
             fixture: None,
             frame: 0,
+            generation: 0,
         }
     }
 }
@@ -147,6 +150,9 @@ pub struct Fixture {
     /// Last messages by conversation id.
     #[serde(default)]
     pub last: BTreeMap<String, String>,
+    /// Current activity lines by conversation id; fixture mode never fetches HTTP.
+    #[serde(default)]
+    pub working: BTreeMap<String, String>,
     /// Agents already gone to (`Row::id`): their waiting rows show the seen ring, not the dot.
     #[serde(default)]
     pub seen: Vec<String>,
@@ -200,6 +206,15 @@ impl Fixture {
                 hub.error.clone(),
                 now,
             ));
+        }
+        for row in &mut rows {
+            if row.section == Section::Working
+                && let Some(line) = row
+                    .conversation
+                    .and_then(|c| self.working.get(&c.to_string()))
+            {
+                row.line = data::working_line(line, row.subagents);
+            }
         }
         data::sort(&mut rows, &self.host);
         rows
@@ -553,13 +568,43 @@ pub fn run(options: Options) -> Result<()> {
     {
         let tx = tx.clone();
         thread::spawn(move || {
+            let mut generation = 0;
             loop {
+                generation += 1;
                 let result = match &fixture {
                     Some(f) => Ok(f.rows(crate::now_ms())),
                     None => data::load(&home).map_err(|e| format!("{e:#}")),
                 };
-                if tx.send(Message::Loaded(result)).is_err() {
+                let working: Vec<_> = result
+                    .as_ref()
+                    .ok()
+                    .into_iter()
+                    .flatten()
+                    .filter(|r| {
+                        fixture.is_none() && r.section == Section::Working && r.automation.is_none()
+                    })
+                    .filter_map(|r| Some((r.id(), r.url.clone(), r.conversation?)))
+                    .collect();
+                if tx.send(Message::Loaded(generation, result)).is_err() {
                     break;
+                }
+                // This loader owns the batch: at most six requests, even across refreshes.
+                // Publish each result immediately, without waiting for the rest of the batch.
+                for batch in working.chunks(6) {
+                    thread::scope(|scope| {
+                        for (id, url, conversation) in batch {
+                            let tx = &tx;
+                            scope.spawn(move || {
+                                if let Ok(entries) =
+                                    ultimate::entries_with_limit(url, *conversation, 6)
+                                    && let Some(line) = data::activity(&entries)
+                                {
+                                    let _ =
+                                        tx.send(Message::Activity(generation, id.clone(), line));
+                                }
+                            });
+                        }
+                    });
                 }
                 let _ = refresh_rx.recv_timeout(Duration::from_secs(10));
             }
@@ -592,7 +637,7 @@ pub fn run(options: Options) -> Result<()> {
                 }
                 app.frame = app.frame.wrapping_add(1);
             }
-            Message::Loaded(result) => {
+            Message::Loaded(generation, result) => {
                 app.loading = false;
                 match result {
                     Ok(rows) if !app.busy && matches!(app.mode, Mode::Normal) => {
@@ -602,6 +647,7 @@ pub fn run(options: Options) -> Result<()> {
                             .unwrap_or(app.selected)
                             .min(rows.len().saturating_sub(1));
                         app.rows = rows;
+                        app.generation = generation;
                         // A new last message may have arrived: fetch it again when shown.
                         app.details.clear();
                     }
@@ -634,6 +680,16 @@ pub fn run(options: Options) -> Result<()> {
                 match result {
                     Ok(previous) => app.previous = previous,
                     Err(e) => app.note = e,
+                }
+            }
+            Message::Activity(generation, id, line) => {
+                if generation == app.generation
+                    && let Some(row) = app
+                        .rows
+                        .iter_mut()
+                        .find(|r| r.id() == id && r.section == Section::Working)
+                {
+                    row.line = data::working_line(&line, row.subagents);
                 }
             }
             Message::Detail(id, text) => {

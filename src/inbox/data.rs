@@ -254,6 +254,70 @@ pub fn automation_line(a: &Automation, now: u64) -> String {
         _ => a.state.into(),
     }
 }
+/// The newest assistant turn, not an older narration preceding a tool-only turn.
+pub fn activity(entries: &[Value]) -> Option<String> {
+    let entry = entries.iter().find(|e| e["kind"] == "pi.assistant")?;
+    if let Some(line) = entry["text"]
+        .as_str()
+        .and_then(|text| text.lines().find(|line| !line.trim().is_empty()))
+    {
+        // Strip inline marks before `lead` so a bold prefix doesn't discard the rest
+        // of the activity line (or preserve backticks nested inside bold).
+        return Some(ultimate::lead(&line.replace(['*', '_', '`'], "")));
+    }
+    let tool = entry["tools"].as_array()?.last()?;
+    let name = tool["name"].as_str()?;
+    // Ultimate's compact entries cut `args` short, so it seldom parses: read the field's start.
+    let raw = tool["args"].as_str().unwrap_or_default();
+    let args = match &tool["args"] {
+        Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| {
+            let field = |key: &str| {
+                let start = raw.find(&format!("\"{key}\":\""))? + key.len() + 4;
+                let rest = &raw[start..];
+                let end = rest.find("\",\"").unwrap_or(rest.len());
+                Some(Value::String(rest[..end].replace("\\\"", "\"")))
+            };
+            let mut object = serde_json::Map::new();
+            for key in ["command", "path"] {
+                if let Some(value) = field(key) {
+                    object.insert(key.into(), value);
+                }
+            }
+            Value::Object(object)
+        }),
+        value => value.clone(),
+    };
+    let path = || {
+        args["path"]
+            .as_str()
+            .and_then(|p| Path::new(p).file_name())
+            .and_then(|p| p.to_str())
+    };
+    Some(match name {
+        "bash" => match args["command"].as_str() {
+            Some(command) => format!("Running {}", command.chars().take(40).collect::<String>()),
+            None => "Using bash".into(),
+        },
+        "edit" | "write" | "read" => match path() {
+            Some(file) => format!(
+                "{} {file}",
+                if name == "read" { "Reading" } else { "Editing" }
+            ),
+            None => format!("Using {name}"),
+        },
+        "subagent" => "Waiting on a subagent".into(),
+        _ => format!("Using {name}"),
+    })
+}
+
+pub fn working_line(activity: &str, subagents: usize) -> String {
+    match subagents {
+        0 => activity.to_owned(),
+        1 => format!("{activity} · 1 subagent"),
+        n => format!("{activity} · {n} subagents"),
+    }
+}
+
 /// One hub's rows: entries folded into their agent (subagents into their owner), busy agents,
 /// pinned automations, and an unreachable hub as one row.
 #[allow(clippy::too_many_arguments)]
@@ -307,11 +371,6 @@ pub fn project(
         }
         slot.2 = slot.2.max(c.input_at.unwrap_or(now));
     }
-    let working_line = |subagents: usize| match subagents {
-        0 => "Working".to_owned(),
-        1 => "Working · 1 subagent".to_owned(),
-        n => format!("Working · {n} subagents"),
-    };
     let mut rows = Vec::new();
     for (id, mut list) in asked {
         // Questions before items, newest first: what it asks now, not what it asked last week.
@@ -346,7 +405,7 @@ pub fn project(
         rows.push(Row {
             section: Section::Working,
             title: title(c, Some(id)),
-            line: working_line(subagents),
+            line: working_line("Working", subagents),
             at,
             conversation: Some(id),
             role: c.and_then(|c| c.label.clone()),

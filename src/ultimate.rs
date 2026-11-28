@@ -278,6 +278,15 @@ pub fn entries(url: &str, conversation: u64) -> Result<Vec<Value>> {
     )
 }
 
+/// A bounded recent-entry read for live activity, with the same one-second timeout.
+pub fn entries_with_limit(url: &str, conversation: u64, limit: usize) -> Result<Vec<Value>> {
+    read_action(
+        url,
+        "codemode/actions/read",
+        json!({"op":"entries", "args":[conversation, {"limit":limit}]}),
+    )
+}
+
 pub fn user_home() -> Result<PathBuf> {
     Ok(std::env::var_os("ULTIMATE_USER_HOME")
         .map(PathBuf::from)

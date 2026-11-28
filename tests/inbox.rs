@@ -80,6 +80,59 @@ fn entries_fold_into_one_row_per_agent() {
     assert!(!rows.iter().any(|r| r.key() == "message:906"));
 }
 #[test]
+fn working_activity_from_latest_assistant_and_fixture() {
+    let entries = json!([
+        {"kind":"pi.tool-result","text":"ignored"},
+        {"kind":"pi.assistant","text":"\n  \n# Writing the **token** `bucket`\nMore detail"},
+        {"kind":"pi.assistant","text":"Old message"}
+    ]);
+    assert_eq!(
+        data::activity(entries.as_array().unwrap()).as_deref(),
+        Some("Writing the token bucket")
+    );
+    for (name, args, expected) in [
+        (
+            "bash",
+            json!({"command":"cargo test"}),
+            "Running cargo test",
+        ),
+        (
+            "edit",
+            json!({"path":"/tmp/src/main.rs"}),
+            "Editing main.rs",
+        ),
+        ("subagent", json!({}), "Waiting on a subagent"),
+    ] {
+        // Ultimate cuts compact args short; this happened live.
+        let cut = json!([{"kind":"pi.assistant","text":"","tools":[{"name":"bash","args":"{\"command\":\"cargo clippy --all-targets -- -D warn"}]}]);
+        assert_eq!(
+            data::activity(cut.as_array().unwrap()).as_deref(),
+            Some("Running cargo clippy --all-targets -- -D warn")
+        );
+        let entries = json!([
+            {"kind":"pi.assistant","text":"", "tools":[{"name":"read","args":"{}"}, {"name":name,"args":args.to_string()}]},
+            {"kind":"pi.assistant","text":"Stale narration"}
+        ]);
+        let line = data::activity(entries.as_array().unwrap()).unwrap();
+        assert_eq!(line, expected);
+        assert_eq!(
+            data::working_line(&line, 2),
+            format!("{expected} · 2 subagents")
+        );
+    }
+    let rows = fixture().rows(NOW);
+    assert_eq!(
+        find(&rows, "API rate limiter").line,
+        "Writing the token bucket"
+    );
+    assert_eq!(
+        find(&rows, "Dark mode for settings").line,
+        "Running visual tests · 1 subagent"
+    );
+    assert_eq!(data::working_line("Working", 0), "Working");
+}
+
+#[test]
 fn header_counts_and_sections() {
     let rows = fixture().rows(NOW);
     let section = |t| find(&rows, t).section;
