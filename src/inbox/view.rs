@@ -39,6 +39,8 @@ pub enum Action {
     Confirm,
     Cancel,
 }
+/// Option `i` past the ninth taps as `OPTION_BASE + i`, in the Unicode private use area.
+pub const OPTION_BASE: u32 = 0xE000;
 impl Action {
     pub fn key(self) -> char {
         match self {
@@ -49,7 +51,11 @@ impl Action {
             Self::Split => 'o',
             Self::Run => 'u',
             Self::Pause | Self::Resume => 'p',
-            Self::Option(i) => char::from_digit(i as u32 + 1, 10).unwrap_or('?'),
+            // 1–9 as typed; a tap on any option, tenth and later too, is a private-use char.
+            Self::Option(i) => char::from_digit(i as u32 + 1, 10)
+                .filter(|_| i < 9)
+                .or_else(|| char::from_u32(OPTION_BASE + i as u32))
+                .unwrap_or('?'),
             Self::Confirm => 'y',
             Self::Cancel => 'n',
         }

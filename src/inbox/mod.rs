@@ -220,8 +220,30 @@ impl Fixture {
         rows
     }
 }
+/// Plain keys from bytes typed before the event reader started: printable ASCII, enter, esc.
+pub fn early_keys(bytes: &[u8]) -> Vec<KeyEvent> {
+    bytes
+        .iter()
+        .filter_map(|&b| {
+            let code = match b {
+                b'\r' | b'\n' => KeyCode::Enter,
+                0x1b => KeyCode::Esc,
+                0x20..=0x7e => KeyCode::Char(b as char),
+                _ => return None,
+            };
+            Some(KeyEvent::new(code, KeyModifiers::NONE))
+        })
+        .collect()
+}
 fn number(c: char) -> Option<usize> {
-    c.to_digit(10).filter(|&n| n > 0).map(|n| n as usize - 1)
+    c.to_digit(10)
+        .filter(|&n| n > 0)
+        .map(|n| n as usize - 1)
+        .or_else(|| {
+            (c as u32)
+                .checked_sub(view::OPTION_BASE)
+                .map(|i| i as usize)
+        })
 }
 impl App {
     /// A waiting row Seth has not looked at since it last changed.
@@ -537,7 +559,17 @@ pub fn run(options: Options) -> Result<()> {
     };
     enable_raw_mode()?;
     // Before the event reader starts, so the answers never read as keys.
-    let (palette, dark) = theme::query();
+    let ((palette, dark), typed) = theme::query();
+    // Keys typed during the query: q or esc quits at once, the rest run once rows load.
+    let typed = early_keys(&typed);
+    if typed
+        .iter()
+        .any(|k| matches!(k.code, KeyCode::Esc | KeyCode::Char('q')))
+    {
+        disable_raw_mode()?;
+        return Ok(());
+    }
+    keys.extend(typed);
     let mut screen = Screen::new()?;
     let now = crate::now_ms();
     let mut app = App {
@@ -776,5 +808,63 @@ mod tests {
         assert_eq!(app.selected, 0);
         press(&mut app, '2');
         assert_eq!(app.selected, 1);
+    }
+
+    // A tap on the tenth option once sent '?', which closed the answer unanswered.
+    #[test]
+    fn a_tap_on_the_tenth_option_answers_with_it() {
+        let labels: Vec<String> = (1..=11).map(|n| format!("Option {n}")).collect();
+        let options: Vec<_> = labels
+            .iter()
+            .map(|l| serde_json::json!({"label": l}))
+            .collect();
+        let messages = serde_json::json!({"messages":[{"id":7,"from":7,"to":"user","reply":true,"state":"delivered","text":"Choose","at":100,"questions":[{"text":"Which?","kind":"choice","options":options}]}]});
+        let row = data::project(
+            "local",
+            "test",
+            "http://127.0.0.1:9999",
+            data::entries(Some(&messages), None),
+            vec![],
+            vec![],
+            None,
+            100,
+        )
+        .remove(0);
+        let mut app = App {
+            rows: vec![row],
+            fixture: Some(Fixture {
+                host: "local".into(),
+                hubs: vec![],
+                last: Default::default(),
+                working: Default::default(),
+                seen: vec![],
+            }),
+            ..App::default()
+        };
+        press(&mut app, 'a');
+        assert!(matches!(&app.mode, Mode::Answer(_, o) if o.len() == 11));
+        let key = app.tap(Hit::Button(Action::Option(9))).unwrap();
+        let (tx, _rx) = channel();
+        let (refresh, _r) = channel();
+        app.key(key, &tx, &refresh);
+        assert_eq!(app.note, "fixture: answer not sent");
+        assert!(matches!(app.mode, Mode::Normal));
+    }
+
+    // Keys typed while the startup palette query waited were swallowed, q included.
+    #[test]
+    fn keys_typed_during_the_palette_query_survive_its_answers() {
+        let bytes = b"j\x1b]4;0;rgb:1d1d/1f1f/2121\x1b\\q\x1b[?62;22c\r";
+        assert_eq!(theme::typed(bytes), b"jq\r");
+        let codes: Vec<KeyCode> = early_keys(&theme::typed(bytes))
+            .iter()
+            .map(|k| k.code)
+            .collect();
+        assert_eq!(
+            codes,
+            [KeyCode::Char('j'), KeyCode::Char('q'), KeyCode::Enter]
+        );
+        // A terminal that answers nothing leaves every typed byte.
+        assert_eq!(theme::typed(b"q"), b"q");
     }
 }

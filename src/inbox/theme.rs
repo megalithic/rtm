@@ -65,6 +65,41 @@ impl Theme {
 /// The palette entries a terminal reported, and whether it said it is dark.
 pub type Reported = (Vec<(u8, (u8, u8, u8))>, Option<bool>);
 
+/// What a person typed while the query waited: `bytes` without the terminal's answers
+/// (OSC strings, CSI sequences), so those keys still count.
+pub fn typed(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match (bytes[i], bytes.get(i + 1)) {
+            // OSC: up to BEL or ESC \.
+            (0x1b, Some(b']')) => {
+                i += 2;
+                while i < bytes.len()
+                    && bytes[i] != 0x07
+                    && !(bytes[i] == 0x1b && bytes.get(i + 1) == Some(&b'\\'))
+                {
+                    i += 1;
+                }
+                i += if bytes.get(i) == Some(&0x07) { 1 } else { 2 };
+            }
+            // CSI: up to its final byte.
+            (0x1b, Some(b'[')) => {
+                i += 2;
+                while i < bytes.len() && !(0x40..=0x7e).contains(&bytes[i]) {
+                    i += 1;
+                }
+                i += 1;
+            }
+            (byte, _) => {
+                out.push(byte);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
 fn luma((r, g, b): (u8, u8, u8)) -> f32 {
     (0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b)) / 255.0
 }
@@ -113,7 +148,7 @@ pub fn parse(bytes: &[u8]) -> Reported {
 
 /// Asks the terminal (in raw mode, before anything else reads stdin) for its palette and scheme.
 /// Primary device attributes come last, so a terminal that answers nothing else ends the wait.
-pub fn query() -> Reported {
+pub fn query() -> (Reported, Vec<u8>) {
     use std::io::Write;
     let mut out = std::io::stdout();
     let _ = out.write_all(
@@ -145,5 +180,5 @@ pub fn query() -> Reported {
             break;
         }
     }
-    parse(&bytes)
+    (parse(&bytes), typed(&bytes))
 }
