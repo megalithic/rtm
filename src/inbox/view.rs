@@ -28,6 +28,8 @@ pub enum Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Go,
+    /// Open on the phone's Rex app, in its browser.
+    Phone,
     Answer,
     Done,
     Dismiss,
@@ -45,6 +47,7 @@ impl Action {
     pub fn key(self) -> char {
         match self {
             Self::Go => 'e',
+            Self::Phone => 'i',
             Self::Answer => 'a',
             Self::Done => 'd',
             Self::Dismiss => 'x',
@@ -91,10 +94,12 @@ pub struct State<'a> {
     /// The highlighted agent's last message, once fetched.
     pub detail: Option<&'a str>,
     pub frame: usize,
+    /// The connected phone's label, when one is.
+    pub phone: Option<&'a str>,
 }
 
 /// The buttons for the highlighted row, or the open modal's.
-pub fn buttons(row: Option<&Row>, mode: &Mode) -> Vec<(Action, String)> {
+pub fn buttons(row: Option<&Row>, mode: &Mode, phone: Option<&str>) -> Vec<(Action, String)> {
     match mode {
         Mode::Answer(_, options) => options
             .iter()
@@ -111,6 +116,9 @@ pub fn buttons(row: Option<&Row>, mode: &Mode) -> Vec<(Action, String)> {
                 return vec![];
             };
             let mut out = vec![(Action::Go, "Go to it".into())];
+            if let Some(phone) = phone {
+                out.push((Action::Phone, format!("Open on {phone}")));
+            }
             if let Some(a) = &row.automation {
                 out.push((Action::Run, "Run".into()));
                 if a.enabled {
@@ -370,7 +378,7 @@ pub fn render(buf: &mut Buffer, s: &State, offset: &mut usize) -> Vec<(Rect, Hit
 
     // The card and buttons at the bottom; the list gets the rest.
     let row = s.rows.get(s.selected);
-    let buttons = buttons(row, s.mode);
+    let buttons = buttons(row, s.mode, s.phone);
     let mut button_lines = 0u16;
     {
         let mut x = 0;

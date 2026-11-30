@@ -78,6 +78,95 @@ pub fn jump_automations(io: &dyn Io, url: &str) -> Result<()> {
     }
     focus_or_open(io, url, url)
 }
+/// A phone's Rex app: the client to open links on, and what to call it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Phone {
+    pub client: String,
+    pub label: String,
+}
+/// The first connected iOS Rex app in `rex client ls --json`.
+pub fn phone(clients: &Value) -> Option<Phone> {
+    clients["clients"].as_array()?.iter().find_map(|c| {
+        let info = &c["info"];
+        (info["kind"] == "app" && info["platform"] == "ios" && c["connection_state"] == "connected")
+            .then(|| Phone {
+                client: c["client_id"].as_str().unwrap_or_default().into(),
+                label: info["label"]
+                    .as_str()
+                    .filter(|l| !l.is_empty())
+                    .unwrap_or("iPhone")
+                    .into(),
+            })
+            .filter(|p| !p.client.is_empty())
+    })
+}
+pub fn find_phone(io: &dyn Io) -> Option<Phone> {
+    let out = io
+        .run(
+            &rex_bin(),
+            &["--autostart=false", "client", "ls", "--json"],
+            None,
+        )
+        .ok()?;
+    phone(&serde_json::from_str(&out).ok()?)
+}
+/// The row's place on its hub's tailnet address, which the phone can reach: a loopback hub of
+/// this Mac becomes its `remotes.<host>.<project>` link.
+pub fn phone_url(settings: &Value, host: &str, row: &Row) -> Result<String> {
+    let base = if row.url.starts_with("http://127.0.0.1:") {
+        settings["remotes"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .find(|(name, _)| name.eq_ignore_ascii_case(host))
+            .and_then(|(_, projects)| projects[&row.project].as_str())
+            .with_context(|| format!("no `remotes` link for {host} {}", row.project))?
+            .trim_end_matches('/')
+            .to_owned()
+    } else {
+        row.url.trim_end_matches('/').to_owned()
+    };
+    if !base.starts_with("https://") || !private_hub(&base) {
+        bail!("not a tailnet hub: {base}");
+    }
+    let place = if row.automation.is_some() {
+        String::new()
+    } else if let Some(e) = &row.entry {
+        match (e.base.key.strip_prefix("message:"), e.conversation) {
+            (Some(id), Some(c)) if e.base.kind == "question" => {
+                format!("?conversation={c}&message={id}")
+            }
+            _ => format!("?inbox={}", e.base.key),
+        }
+    } else {
+        format!("?conversation={}", row.conversation.context("no target")?)
+    };
+    Ok(format!("{base}/{place}"))
+}
+/// Opens the row on the phone's Rex app, in the phone's browser.
+pub fn open_on_phone(io: &dyn Io, home: &Path, phone: &Phone, row: &Row) -> Result<()> {
+    guard(home, &row.url)?;
+    let settings = std::fs::read(home.join("settings.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .unwrap_or(Value::Null);
+    let url = phone_url(&settings, &needs::host_name(), row)?;
+    let arg = format!("url={url}");
+    io.run(
+        &rex_bin(),
+        &[
+            "--autostart=false",
+            "-C",
+            &phone.client,
+            "do",
+            "client.url.open",
+            &arg,
+        ],
+        None,
+    )
+    .with_context(|| format!("{} did not open it", phone.label))?;
+    Ok(())
+}
 pub fn write(home: &Path, row: &Row, operation: &str, option: Option<&str>) -> Result<()> {
     guard(home, &row.url)?;
     let (action, args) = request(row, operation, option)?;

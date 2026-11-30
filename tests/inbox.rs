@@ -560,3 +560,85 @@ fn resume_exact_bytes_and_plain_sha256() {
     // printf '%s' 'pid=42:time=1700000000:argv=cnRt,aW5ib3g=:TOKEN' | shasum -a 256
     assert_eq!(resume::report(42,1700000000,"TOKEN").as_bytes(),b"\x1b]7577;pid=42:time=1700000000:argv=cnRt,aW5ib3g=:mac=fe28a547dcd0e4f7ad5d5bf8a6b8041bf71df0466a07de69768078a3f15ef217\x1b\\");
 }
+#[test]
+fn the_phone_gets_its_own_button_and_a_tailnet_link() {
+    let clients = json!({"clients":[
+        {"client_id":"client:mac","info":{"kind":"app","platform":"macos","label":"workbookpro"},"connection_state":"connected"},
+        {"client_id":"client:gone","info":{"kind":"app","platform":"ios","label":"old"},"connection_state":"disconnected"},
+        {"client_id":"client:phone","info":{"kind":"app","platform":"ios","label":"megaphone"},"connection_state":"connected"}
+    ]});
+    let phone = actions::phone(&clients).unwrap();
+    assert_eq!(
+        (phone.client.as_str(), phone.label.as_str()),
+        ("client:phone", "megaphone")
+    );
+    assert!(actions::phone(&json!({"clients":[clients["clients"][0]]})).is_none());
+
+    // The button shows only while a phone is connected, and taps as `i`.
+    let mut app = drawn(50, 46, "Checkout redesign");
+    assert!(
+        app.hits
+            .iter()
+            .all(|(_, h)| *h != Hit::Button(Action::Phone))
+    );
+    app.phone = Some(phone.clone());
+    let mut buf = Buffer::empty(Rect::new(0, 0, 50, 46));
+    app.hits = app.render(&mut buf);
+    let (x, y) = button(&app, Action::Phone);
+    let key = app.tap(app.hit(x, y).unwrap()).unwrap();
+    assert_eq!(key.code, crossterm::event::KeyCode::Char('i'));
+
+    // A loopback hub of this Mac opens on its `remotes` link; a remote hub on its own.
+    let settings =
+        json!({"remotes":{"WorkbookPro":{"test":"https://workbookpro.tail0.ts.net:4749/"}}});
+    let mut r = row();
+    r.entry.as_mut().unwrap().conversation = Some(12);
+    assert_eq!(
+        actions::phone_url(&settings, "workbookpro", &r).unwrap(),
+        "https://workbookpro.tail0.ts.net:4749/?conversation=12&message=7"
+    );
+    assert!(actions::phone_url(&settings, "megabookpro", &r).is_err());
+    r.entry.as_mut().unwrap().base.kind = "action".into();
+    assert!(
+        actions::phone_url(&settings, "workbookpro", &r)
+            .unwrap()
+            .ends_with("/?inbox=message:7")
+    );
+    r.entry = None;
+    r.conversation = Some(42);
+    r.url = "https://megabookpro.tail0.ts.net:4749".into();
+    assert_eq!(
+        actions::phone_url(&settings, "workbookpro", &r).unwrap(),
+        "https://megabookpro.tail0.ts.net:4749/?conversation=42"
+    );
+    r.url = "https://example.com".into();
+    assert!(actions::phone_url(&settings, "workbookpro", &r).is_err());
+
+    // It goes to the phone's client only, through client.url.open.
+    let home = std::env::temp_dir().join(format!("rtm-phone-test-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join("settings.json"),
+        json!({"remotes":{"elsewhere":{"p":"https://megabookpro.tail0.ts.net:4749"}}}).to_string(),
+    )
+    .unwrap();
+    let fake = Fake::default();
+    r.url = "https://megabookpro.tail0.ts.net:4749".into();
+    actions::open_on_phone(&fake, &home, &phone, &r).unwrap();
+    assert_eq!(
+        fake.calls.borrow()[0],
+        [
+            "--autostart=false",
+            "-C",
+            "client:phone",
+            "do",
+            "client.url.open",
+            "url=https://megabookpro.tail0.ts.net:4749/?conversation=42"
+        ]
+    );
+    // An unknown hub never opens.
+    r.url = "https://other.tail0.ts.net:4749".into();
+    assert!(actions::open_on_phone(&fake, &home, &phone, &r).is_err());
+    assert_eq!(fake.calls.borrow().len(), 1);
+    std::fs::remove_dir_all(&home).unwrap();
+}

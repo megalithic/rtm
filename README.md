@@ -45,6 +45,7 @@ It reloads every 10 seconds. `--keys "j enter"` presses keys for demos;
 | --- | --- | --- |
 | ↑/↓, j/k, ctrl+n/p, 1–9 | | select a row (a number goes to that row) |
 | enter | Go to it | the question or item in the hub's Inbox, the conversation, or the hub's Automations panel |
+| i | Open on <phone> | open the same place in the phone's browser, through its Rex app (`client.url.open`); shown only while an iOS Rex app is connected |
 | a | Answer | answer a single open choice/confirm question: tap an option or press 1–9 |
 | x | Dismiss | dismiss a question, after a confirmation |
 | d | Done | mark an Inbox item done (not a question) |
@@ -61,6 +62,12 @@ arguments, not interpolated into shell code. Done, answer, dismiss, run, pause a
 only write to known private hubs; automation changes also name the automation and are
 refused when it was renamed. With `OSC7577_TOKEN`, startup reports `rtm inbox` to Rex's
 Program Resume Protocol; spawned programs do not inherit the token.
+
+Rex can't say which device tapped a button, so Go to it always acts on this Mac, and the phone
+has its own button. It opens the hub's tailnet link: a remote hub's own, and for this Mac's
+hubs the `remotes.<this host>.<project>` link in `~/.ultimate/settings.json`. A question opens
+as `?conversation=<id>&message=<id>`, an item as `?inbox=<key>`, an automation at the hub's
+root. The phone's Rex app must allow it: Settings › General › Client Info › Remote Control.
 
 ## Data layer
 

@@ -92,6 +92,8 @@ impl Drop for Screen {
 pub enum Message {
     Input(Event),
     Loaded(u64, Result<Vec<Row>, String>),
+    /// The connected phone's Rex app, checked with every load.
+    Phone(Option<actions::Phone>),
     Activity(u64, String, String),
     Acted(Result<(), String>, Option<Box<Row>>),
     Split(Result<Option<String>, String>),
@@ -118,6 +120,8 @@ pub struct App {
     fixture: Option<Fixture>,
     frame: usize,
     generation: u64,
+    /// The phone's Rex app, while one is connected: its card gets "Open on <phone>".
+    pub phone: Option<actions::Phone>,
 }
 impl Default for App {
     fn default() -> Self {
@@ -138,6 +142,7 @@ impl Default for App {
             fixture: None,
             frame: 0,
             generation: 0,
+            phone: None,
         }
     }
 }
@@ -299,6 +304,7 @@ impl App {
             new: &new,
             detail,
             frame: self.frame,
+            phone: self.phone.as_ref().map(|p| p.label.as_str()),
         };
         let mut offset = self.offset;
         let hits = view::render(buf, &state, &mut offset);
@@ -403,6 +409,27 @@ impl App {
                         _ => "resume",
                     };
                     self.automate(row, operation, tx);
+                }
+            }
+            'i' if !self.busy => {
+                let Some(phone) = self.phone.clone() else {
+                    return false;
+                };
+                if let Some(row) = self.rows.get(self.selected).filter(|r| !r.error).cloned() {
+                    if self.fixture.is_some() {
+                        self.note = format!("fixture: nothing opened on {}", phone.label);
+                        return false;
+                    }
+                    self.busy = true;
+                    self.mark_seen(&row);
+                    let tx = tx.clone();
+                    thread::spawn(move || {
+                        let result = (|| {
+                            actions::open_on_phone(&System, &ultimate::user_home()?, &phone, &row)
+                        })()
+                        .map_err(|e| format!("{e:#}"));
+                        let _ = tx.send(Message::Acted(result, None));
+                    });
                 }
             }
             'e' | 'o' if !self.busy => {
@@ -646,6 +673,9 @@ pub fn run(options: Options) -> Result<()> {
                 if tx.send(Message::Loaded(generation, result)).is_err() {
                     break;
                 }
+                if fixture.is_none() {
+                    let _ = tx.send(Message::Phone(actions::find_phone(&System)));
+                }
                 // This loader owns the batch: at most six requests, even across refreshes.
                 // Publish each result immediately, without waiting for the rest of the batch.
                 for batch in working.chunks(6) {
@@ -750,6 +780,7 @@ pub fn run(options: Options) -> Result<()> {
                     row.line = data::working_line(&line, row.subagents);
                 }
             }
+            Message::Phone(phone) => app.phone = phone,
             Message::Detail(id, text) => {
                 app.details.insert(id, text);
             }
