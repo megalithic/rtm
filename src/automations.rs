@@ -147,7 +147,8 @@ pub fn read(url: &str, timeout: Duration) -> Result<Vec<Automation>> {
     }
 }
 
-/// `http://127.0.0.1:<port>` or `https://<machine>.<tailnet>.ts.net[:port]`, nothing else.
+/// `http://127.0.0.1:<port>`, `https://<machine>.<tailnet>.ts.net[:port]` or
+/// `https://<hub>.<machine>.mess.sh` (Seth's tailnet-only Caddy, no port), nothing else.
 pub fn private_hub(url: &str) -> bool {
     let host_port = |rest: &str| {
         rest.split_once('/')
@@ -162,6 +163,12 @@ pub fn private_hub(url: &str) -> bool {
         return false;
     };
     let authority = host_port(rest);
+    if let Some(labels) = authority.strip_suffix(".mess.sh") {
+        return !labels.is_empty()
+            && labels
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.' || b == b'-');
+    }
     let host = authority
         .split_once(':')
         .map_or(authority.as_str(), |(host, port)| {

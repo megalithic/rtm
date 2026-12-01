@@ -598,6 +598,11 @@ fn the_phone_gets_its_own_button_and_a_tailnet_link() {
         "https://workbookpro.tail0.ts.net:4749/?conversation=12&message=7"
     );
     assert!(actions::phone_url(&settings, "megabookpro", &r).is_err());
+    let mess = json!({"remotes":{"workbookpro":{"test":"https://dotfiles.workbookpro.mess.sh/"}}});
+    assert_eq!(
+        actions::phone_url(&mess, "workbookpro", &r).unwrap(),
+        "https://dotfiles.workbookpro.mess.sh/?conversation=12&message=7"
+    );
     r.entry.as_mut().unwrap().base.kind = "action".into();
     assert!(
         actions::phone_url(&settings, "workbookpro", &r)

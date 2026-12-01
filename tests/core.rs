@@ -576,6 +576,8 @@ fn automation_changes_reach_only_private_hubs_rtm_knows_and_refuse_an_unknown_op
         "http://127.0.0.1:4749",
         "https://box.example-tailnet.ts.net:4749",
         "https://box.tail.ts.net",
+        "https://dotfiles.workbookpro.mess.sh",
+        "https://dotfiles.megabookpro.mess.sh/",
     ] {
         assert!(private_hub(ok), "{ok}");
     }
@@ -588,6 +590,13 @@ fn automation_changes_reach_only_private_hubs_rtm_knows_and_refuse_an_unknown_op
         "https://evil.com/.ts.net",
         "https://ts.net.evil.com",
         "https://user@box.tail.ts.net",
+        "https://mess.sh.evil.com",
+        "https://evilmess.sh",
+        "https://mess.sh",
+        "https://user@x.mess.sh",
+        "http://dotfiles.workbookpro.mess.sh",
+        "https://dotfiles.workbookpro.mess.sh:4749",
+        "https://Dotfiles.workbookpro.mess.sh",
     ] {
         assert!(!private_hub(bad), "{bad}");
     }
